@@ -42,6 +42,10 @@ echo "==> Installing $(git -C "$HERE" log --oneline -1)"
 
 echo "==> Restarting"
 systemctl restart printvendo-agent
+# The portal keeper runs from the same venv, so it is holding the old code too.
+if systemctl cat printvendo-portal >/dev/null 2>&1; then
+  systemctl restart printvendo-portal
+fi
 
 # A moment for it to come up, so `check` is not racing the process it is asking
 # about.

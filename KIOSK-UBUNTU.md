@@ -232,83 +232,51 @@ zone's **hard timeout** will log a kiosk out mid-day, which the loop below
 recovers from within a minute. Better still, ask for the kiosk's MAC under that
 zone's **Allowed MAC addresses**, and then none of this is needed.
 
-Store the credentials where only root can read them:
+The keeper ships with the agent. If the agent is not installed yet, log in once
+by hand (a browser, or the pfSense one-liner below) so step 5 can download it,
+do step 5, then come back here.
 
 ```bash
-sudo install -d -m 700 /etc/printvendo
-sudo tee /etc/printvendo/portal.env >/dev/null <<'EOF'
-PORTAL_URL=http://172.20.28.1:8002/index.php?zone=hostelzone
-PORTAL_ZONE=hostelzone
-PORTAL_USER=theusername
-PORTAL_PASS=thepassword
-EOF
-sudo chmod 600 /etc/printvendo/portal.env
+sudo /opt/printvendo/venv/bin/printvendo-portal setup
 ```
 
-Prove the login works once, by hand, before wrapping it in a service: a
-service that fails silently looks exactly like a network that is down.
+It lists the portal addresses this machine has seen (the redirect it gets right
+now, and the browser history, those on the route first), or takes one typed in,
+or leaves it to be found at the next cut. Then it asks for the username and the
+password (hidden, twice), saves them to `/etc/printvendo/portal.env` (root only),
+logs in straight away if the kiosk is blocked, and starts `printvendo-portal`.
+A kiosk that ran the old `portal-keeper` script has it switched off; the file
+and its keys are the same, so nothing has to be typed again.
 
 ```bash
-. /etc/printvendo/portal.env
-curl -fsS --max-time 20 -o /dev/null --data-urlencode "auth_user=$PORTAL_USER" --data-urlencode "auth_pass=$PORTAL_PASS" --data-urlencode "zone=$PORTAL_ZONE" --data-urlencode "redirurl=http://neverssl.com" --data-urlencode "accept=Continue" "$PORTAL_URL"
-curl -fsS -o /dev/null -w 'health: %{http_code}' https://api.printvendo.com/health; echo
+printvendo-portal status                 # in sentences: online, last login, problems
+printvendo-portal test                   # what it would do right now; sends nothing
+journalctl -u printvendo-portal -f       # watch it
+cat /var/lib/printvendo-portal/last-portal.txt   # the last login page it met
 ```
 
-`health: 200` and it works. Then the keeper, which does the same thing for
-ever:
+For many kiosks over SSH: `printf '%s\n' "$PW" | sudo printvendo-portal setup
+--url URL --username NAME --password-stdin`.
+
+What it does: every 20 s it checks `generate_204`; a redirect or a page means a
+portal, and it logs in with the recipe the page matches (pfSense, FortiGate,
+Sophos/Cyberoam, MikroTik, or any plain login form), then counts it only when
+the internet answers. The login goes only to private addresses. Three wrong
+passwords in a row slow it to one try every 15 minutes, so the ID is not locked.
+
+**A student's own ID** works, but if that student signs in on a phone the
+portal may end the kiosk's session; `status` warns when that happens three times
+in half an hour. A login used only by the kiosk stops it.
+
+**Testing it** means being logged out, and while logged out nobody can SSH in
+(Tailscale needs the internet too). Do the first real test with somebody at the
+kiosk, watching `journalctl -u printvendo-portal -f`.
+
+The pfSense login by hand, for the very first time:
 
 ```bash
-sudo tee /usr/local/bin/portal-keeper >/dev/null <<'EOF'
-#!/bin/sh
-# Stay logged in to the shop's captive portal, for ever.
-#
-# A loop rather than a boot-time one-shot: after a power cut this PC is often
-# up before the switch and the ISP are, so the first attempt has nothing to
-# talk to. It logs nothing about the credentials it uses -- a line naming them
-# would leave the shop's password in journalctl for ever.
-set -u
-while :; do
-  if ! curl -fsS --max-time 10 -o /dev/null https://api.printvendo.com/health; then
-    . /etc/printvendo/portal.env
-    curl -fsS --max-time 20 -o /dev/null \
-      --data-urlencode "auth_user=$PORTAL_USER" \
-      --data-urlencode "auth_pass=$PORTAL_PASS" \
-      --data-urlencode "zone=${PORTAL_ZONE:-}" \
-      --data-urlencode "redirurl=http://neverssl.com" \
-      --data-urlencode "accept=Continue" \
-      "$PORTAL_URL" || true
-    if curl -fsS --max-time 10 -o /dev/null https://api.printvendo.com/health; then
-      logger -t portal-keeper "online again"
-    else
-      logger -t portal-keeper "still offline, will retry"
-    fi
-  fi
-  sleep 60
-done
-EOF
-sudo chmod 755 /usr/local/bin/portal-keeper
-
-sudo tee /etc/systemd/system/portal-keeper.service >/dev/null <<'EOF'
-[Unit]
-Description=Keep the kiosk logged in to the captive portal
-After=network.target
-
-[Service]
-ExecStart=/usr/local/bin/portal-keeper
-Restart=always
-RestartSec=10
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-sudo systemctl daemon-reload
-sudo systemctl enable --now portal-keeper
-journalctl -t portal-keeper -n 5 --no-pager
+curl -fsS --max-time 20 -o /dev/null --data-urlencode "auth_user=USER" --data-urlencode "auth_pass=PASS" --data-urlencode "zone=hostelzone" --data-urlencode "redirurl=http://neverssl.com" --data-urlencode "accept=Continue" "http://172.20.28.1:8002/index.php?zone=hostelzone"
 ```
-
-It checks `api.printvendo.com/health` rather than a generic "am I online" URL,
-because that is the only reachability this shop cares about.
 
 The agent is deliberately **not** ordered after this. It retries on its own, and
 making it wait for a network that may be ten minutes away would leave it

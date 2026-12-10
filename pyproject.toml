@@ -1,6 +1,6 @@
 [project]
 name = "printvendo-agent"
-version = "1.12.0"
+version = "1.13.0"
 description = "The Printvendo device agent: one agent, Raspberry Pi and Windows."
 requires-python = ">=3.11"
 dependencies = [
@@ -26,6 +26,9 @@ printvendo-display = "display.guard:main"
 # Why the keyboard hook was refused, in Windows' own words. A diagnostic:
 # SetWindowsHookExW returning NULL says nothing on its own.
 printvendo-display-hookcheck = "display.hookcheck:main"
+# The captive-portal keeper: its own service, so a portal cut cannot take the
+# agent with it and an agent restart cannot take the portal login with it.
+printvendo-portal = "agent.portal.cli:main"
 
 [build-system]
 requires = ["setuptools>=75"]

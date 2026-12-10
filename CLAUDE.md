@@ -61,6 +61,22 @@ exactly as some CUPS drivers ignore `print-color-mode`. Forcing true greyscale
 on a particular model may need a driver-specific setting, and that has to be
 checked against the machine rather than assumed.
 
+## The portal keeper
+
+`agent/portal/`, run as its own service (`printvendo-portal run`). It logs a
+kiosk back in when a hostel captive portal cuts it off. Separate from the agent
+because the agent's job is the server, which is exactly what is unreachable
+when the keeper is needed.
+
+**The login goes only to private addresses.** `safety.may_receive_login` is
+asked by `recipes.Context.submit`, the only code that sends credentials, and it
+is mutation-tested. Redirects after a login are followed with GET and never
+re-send the form. **A refusal is not a failure:** three refused passwords slow
+it to one try per 15 minutes, because hostels lock IDs; anything else retries
+in a minute. **Logged in means the internet answers afterwards**, never that a
+portal said "welcome". Design: `docs/superpowers/specs/2026-12-10-portal-keeper-design.md`
+in the parent repo.
+
 ## Setting one up
 
 `KIOSK-UBUNTU.md` is the unattended build for a shop PC or thin client: auto

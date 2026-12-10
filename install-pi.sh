@@ -181,6 +181,17 @@ if ! /opt/printvendo/venv/bin/printvendo-agent check; then
 fi
 
 echo
+# A kiosk on hostel Ethernet is cut off whenever the captive portal ends its
+# session. The keeper logs it back in; it is asked for here, not assumed, since
+# most shops have no portal at all.
+if [[ -t 0 ]]; then
+  read -r -p "Is this kiosk behind a hostel login page (captive portal)? [y/N] " PORTAL
+  if [[ "${PORTAL:-}" =~ ^[Yy] ]]; then
+    /opt/printvendo/venv/bin/printvendo-portal setup
+  fi
+fi
+
+echo
 echo "Done. The kiosk is printing."
 echo "  Check it:   /opt/printvendo/venv/bin/printvendo-agent check"
 echo "  Watch it:   journalctl -u printvendo-agent -f"
