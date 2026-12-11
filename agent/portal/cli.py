@@ -67,6 +67,8 @@ class Paths:
     unit: Path = Path("/etc/systemd/system/printvendo-portal.service")
     # The hand-written pfSense keeper from KIOSK-UBUNTU.md, which this replaces.
     old_unit: Path = Path("/etc/systemd/system/portal-keeper.service")
+    # The venv's bin is not on PATH; this puts the bare command name on it.
+    command: Path = Path("/usr/local/bin/printvendo-portal")
 
 
 def is_root() -> bool:
@@ -173,6 +175,11 @@ def install_service(
 ) -> None:
     exe = Path(sys.executable).with_name("printvendo-portal")
     paths.unit.write_text(UNIT.format(exe=exe), encoding="utf-8")
+    # A wrapper rather than a symlink: it survives the venv being rebuilt and
+    # needs no privilege the tests' machine may lack.
+    paths.command.parent.mkdir(parents=True, exist_ok=True)
+    paths.command.write_text(f'#!/bin/sh\nexec "{exe}" "$@"\n', encoding="utf-8")
+    paths.command.chmod(0o755)
     systemctl("daemon-reload")
     if paths.old_unit.exists():
         systemctl("disable", "--now", "portal-keeper")

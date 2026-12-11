@@ -25,7 +25,7 @@ from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
 import httpx
 
-from agent.portal.forms import find_forms, login_form, refresh_seconds
+from agent.portal.forms import find_forms, login_form, page_redirect, refresh_seconds
 from agent.portal.safety import Resolver, host_of, may_receive_login, resolve
 
 ANSWER_KEPT = 2048
@@ -78,6 +78,21 @@ class Context:
         """Fetch a portal page. It carries no credentials, so redirects are followed."""
         response = self.portal.get(url, follow_redirects=True, timeout=15)
         return str(response.url), response.text
+
+    def follow(self, url: str, page: str, *, hops: int = 3) -> tuple[str, str]:
+        """Go where a formless page's script or meta refresh points. Sends nothing.
+
+        FortiGate answers plain HTTP with a 200 whose script moves the browser
+        to its login page; without this the page reads as "no login form".
+        """
+        for _ in range(hops):
+            if login_form(page) is not None:
+                break
+            target = page_redirect(page)
+            if not target:
+                break
+            url, page = self.page(urljoin(url, target))
+        return url, page
 
     def submit(
         self, recipe: str, url: str, data: dict[str, str], *, method: str = "post"

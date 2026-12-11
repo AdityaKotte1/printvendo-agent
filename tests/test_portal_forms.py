@@ -1,5 +1,12 @@
-from agent.portal.forms import find_forms, login_form, refresh_seconds
-from tests.portal_pages import FORTIGATE_KEEPALIVE, GENERIC, MIKROTIK_CHAP, PFSENSE
+from agent.portal.forms import find_forms, login_form, page_redirect, refresh_seconds
+from tests.portal_pages import (
+    FORTIGATE_INTERCEPT,
+    FORTIGATE_KEEPALIVE,
+    GENERIC,
+    HOSTEL_FORTIGATE_URL,
+    MIKROTIK_CHAP,
+    PFSENSE,
+)
 
 
 def test_the_pfsense_page_has_one_login_form():
@@ -77,3 +84,24 @@ def test_refresh_interval_is_read_in_either_attribute_order():
     assert refresh_seconds(FORTIGATE_KEEPALIVE) == 300
     assert refresh_seconds('<meta content="120; url=/x" http-equiv="Refresh">') == 120
     assert refresh_seconds("<html></html>") is None
+
+
+def test_a_script_or_meta_redirect_is_read_off_the_page():
+    assert page_redirect(FORTIGATE_INTERCEPT) == HOSTEL_FORTIGATE_URL
+    assert page_redirect("<script>window.location.href = 'http://10.0.0.1/login';</script>") == (
+        "http://10.0.0.1/login"
+    )
+    assert page_redirect('<script>top.location.replace("/portal?x=1")</script>') == "/portal?x=1"
+    assert page_redirect("<script>document.location='http://10.0.0.1/a'</script>") == (
+        "http://10.0.0.1/a"
+    )
+    meta = '<meta http-equiv="refresh" content="0; URL=\'http://10.0.0.1/login\'">'
+    assert page_redirect(meta) == "http://10.0.0.1/login"
+    reversed_meta = '<meta content="1;url=http://10.0.0.1/b" http-equiv="Refresh">'
+    assert page_redirect(reversed_meta) == "http://10.0.0.1/b"
+
+
+def test_a_page_that_only_reloads_itself_is_not_a_redirect():
+    assert page_redirect(FORTIGATE_KEEPALIVE) is None
+    assert page_redirect(PFSENSE) is None
+    assert page_redirect("") is None

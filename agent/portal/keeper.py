@@ -165,11 +165,12 @@ class Keeper:
         current = seen
         for _ in range(MAX_LAYERS):
             url, page = current.url, current.page
-            if not page:
-                try:
+            try:
+                if not page:
                     url, page = ctx.page(url)
-                except httpx.HTTPError:
-                    pass
+                url, page = ctx.follow(url, page)
+            except httpx.HTTPError:
+                pass
             recipe, url = choose(url, page, settings.url)
             self.state.portal_url = url
             if recipe is None:
@@ -200,7 +201,10 @@ class Keeper:
             )
             after = self._probe(settings)
             if after.verdict is Verdict.ONLINE:
-                self._logged_in(recipe, attempt, url, now)
+                if attempt.kind is Kind.SUBMITTED:
+                    self._logged_in(recipe, attempt, url, now)
+                else:
+                    self._back_by_itself()
                 return
             if attempt.kind is Kind.REFUSED:
                 self._wrong_password(recipe, now)
@@ -249,6 +253,19 @@ class Keeper:
         warning = shared_id_warning(s.logins, now)
         if warning:
             log.warning("%s. A login used only by this kiosk stops this.", warning)
+
+    def _back_by_itself(self) -> None:
+        # Our login never arrived, so it is not ours: claiming it would hide
+        # a portal the keeper cannot log in to behind a "last login" it did not make.
+        s = self.state
+        s.verdict = Verdict.ONLINE
+        s.backoff_until = 0.0
+        s.problem = ""
+        s.down_since = 0.0
+        log.info(
+            "the internet came back without our login "
+            "(somebody logged in by hand, or the portal let us go)"
+        )
 
     def _wrong_password(self, recipe: Recipe, now: float) -> None:
         s = self.state

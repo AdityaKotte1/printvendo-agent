@@ -135,3 +135,32 @@ def refresh_seconds(html: str) -> int | None:
         if match:
             return int(match.group(1))
     return None
+
+
+# `window.location = "..."`, `location.href='...'`, `top.location.replace("...")`:
+# how FortiGate and others intercept plain HTTP -- a 200 whose script moves the
+# browser on, with no Location header for a client that runs no script.
+_SCRIPT_REDIRECT = re.compile(
+    r"\blocation(?:\.href)?\s*=\s*[\"']([^\"']+)[\"']"
+    r"|\blocation\.(?:replace|assign)\(\s*[\"']([^\"']+)[\"']",
+    re.I,
+)
+_META_TAG = re.compile(r"<meta\b[^>]*>", re.I)
+_META_URL = re.compile(r"content=[\"']?\s*\d*\s*;\s*url\s*=\s*[\"']?([^\"'>\s]+)", re.I)
+
+
+def page_redirect(html: str) -> str | None:
+    """Where the page sends a browser by script or meta refresh, as written.
+
+    A refresh with no address -- a keepalive page reloading itself -- is not one.
+    """
+    html = html or ""
+    for tag in _META_TAG.findall(html):
+        if re.search(r"http-equiv=[\"']?refresh", tag, re.I):
+            match = _META_URL.search(tag)
+            if match:
+                return match.group(1)
+    match = _SCRIPT_REDIRECT.search(html)
+    if match:
+        return match.group(1) or match.group(2)
+    return None

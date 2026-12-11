@@ -12,7 +12,7 @@ from agent.portal.keeper import (
 )
 from agent.portal.probe import Verdict
 from agent.portal.settings import Settings, load_settings, write_settings
-from tests.portal_pages import PFSENSE_URL, Hostel, resolve_for_tests
+from tests.portal_pages import PFSENSE_URL, Hostel, ScriptedCut, resolve_for_tests
 
 PASSWORD = "s3cret!"
 
@@ -139,7 +139,59 @@ def test_a_page_nobody_recognises_is_recorded_and_retried_slowly(tmp_path, clock
     record = (tmp_path / "last-portal.txt").read_text()
     assert "portal:  http://192.168.0.1/" in record
     assert "recipe:  none matched" in record
+    # The page itself, not only its forms: a page with none said nothing.
+    assert "Click to accept" in record
     assert keeper.state.backoff_until == clock.now + 60
+
+
+def test_a_page_that_redirects_by_script_is_followed_past_a_dead_saved_address(tmp_path, clock):
+    # srihari-HP-t530, 2026-12-11: the checks answered 200 with FortiGate's
+    # script redirect, and the keeper retried the saved pfSense address --
+    # which timed out -- from half past four until somebody walked over.
+    cut = ScriptedCut()
+    keeper = keeper_for(cut, tmp_path, clock, url=PFSENSE_URL)
+
+    assert keeper.step() is Verdict.ONLINE
+    assert [portal for portal, _ in cut.logins] == ["fortigate"]
+    assert keeper.state.last_recipe == "fortigate"
+    assert keeper.state.keepalive_url == "https://172.20.28.1:1003/keepalive?0a0b0c"
+
+
+def test_every_cut_uses_the_fresh_fortigate_code_never_a_remembered_one(tmp_path, clock):
+    cut = ScriptedCut()
+    keeper = keeper_for(cut, tmp_path, clock, url=PFSENSE_URL)
+
+    sent = []
+    for _ in range(3):
+        assert keeper.step() is Verdict.ONLINE
+        sent.append(cut.logins[-1][1]["magic"])
+        cut.kick()
+        clock.now += INTERVAL
+
+    assert len(set(sent)) == 3  # a new code each cut, each one accepted
+    assert [portal for portal, _ in cut.logins] == ["fortigate"] * 3
+
+
+def test_the_internet_coming_back_by_itself_is_not_called_a_login(tmp_path, clock, caplog):
+    # The same morning: somebody logged in by hand while the keeper's own
+    # attempt was timing out, and status then claimed the login as its own.
+    signed_in = []
+
+    def network(request):
+        if request.url.port == 8002:
+            signed_in.append(True)  # the person at the kiosk, meanwhile
+            raise httpx.ConnectTimeout("timed out", request=request)
+        if not signed_in:
+            return httpx.Response(200, text="<html><body>Please sign in.</body></html>")
+        return httpx.Response(204)
+
+    keeper = keeper_for(network, tmp_path, clock, url=PFSENSE_URL)
+    with caplog.at_level(logging.INFO, logger="portal"):
+        assert keeper.step() is Verdict.ONLINE
+    assert keeper.state.last_login_at == 0.0
+    assert keeper.state.last_recipe == ""
+    assert "came back without" in caplog.text
+    assert "logged in to the" not in caplog.text
 
 
 def test_two_portals_in_a_row_are_both_logged_into_and_kept_alive(tmp_path, clock):

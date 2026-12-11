@@ -44,6 +44,15 @@ FORTIGATE_KEEPALIVE = """<html><head><meta http-equiv="refresh" content="300"></
 <body>Authentication Keepalive.
 <a href="https://10.255.255.1:1003/logout?0a0b0c">logout</a></body></html>"""
 
+# How a FortiGate intercepts plain HTTP: a 200 whose script sends the browser
+# to the login page. No Location header, no form.
+HOSTEL_FORTIGATE_URL = "https://172.20.28.1:1003/fgtauth?53ed86e9beef6628"
+FORTIGATE_INTERCEPT = (
+    '<html><body><script language="JavaScript">'
+    f'window.location="{HOSTEL_FORTIGATE_URL}";'
+    "</script></body></html>"
+)
+
 MIKROTIK_URL = "http://10.5.50.1/login?dst=http%3A%2F%2Fneverssl.com%2F"
 MIKROTIK_CHAP = r"""<html><head><script src="/md5.js"></script>
 <script>
@@ -162,3 +171,69 @@ class Hostel:
             self.keepalives += 1
             return httpx.Response(200, text=FORTIGATE_KEEPALIVE)
         return httpx.Response(200, text=FORTIGATE)
+
+
+class ScriptedCut:
+    """The cut at srihari-HP-t530 on 2026-12-11, as its journal showed it.
+
+    The internet checks answered 200 with FortiGate's script redirect, the
+    pfSense address saved at setup (port 8002) timed out, and the real login
+    was a FortiGate on the same host at port 1003.
+
+    Like a real FortiGate, every blocked request is sent to a fresh
+    `fgtauth?<magic>`, and only the newest magic is accepted, once.
+    """
+
+    def __init__(self, *, password: str = "s3cret!") -> None:
+        self.password = password
+        self.signed_in = False
+        self.logins: list[tuple[str, dict[str, str]]] = []
+        self.issued = 0
+        self.magic = ""
+
+    def kick(self) -> None:
+        self.signed_in = False
+
+    def _new_magic(self) -> str:
+        self.issued += 1
+        self.magic = f"{0x53ED86E9BEEF0000 + self.issued:016x}"
+        return self.magic
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        url = request.url
+        if url.host == "172.20.28.1" and url.port == 8002:
+            raise httpx.ConnectTimeout("timed out", request=request)
+        if url.host == "172.20.28.1" and url.port == 1003:
+            return self._fortigate(request)
+        if not self.signed_in:
+            fresh = f"https://172.20.28.1:1003/fgtauth?{self._new_magic()}"
+            return httpx.Response(
+                200, text=FORTIGATE_INTERCEPT.replace(HOSTEL_FORTIGATE_URL, fresh)
+            )
+        if url.host == "connectivitycheck.gstatic.com":
+            return httpx.Response(204)
+        if url.host == "detectportal.firefox.com":
+            return httpx.Response(200, text="success\n")
+        return httpx.Response(200, text="<html>the internet</html>")
+
+    def _fortigate(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            form = form_of(request)
+            self.logins.append(("fortigate", form))
+            fresh = self.magic and form.get("magic") == self.magic
+            if form.get("password") == self.password and fresh:
+                self.signed_in = True
+                self.magic = ""  # single use
+                return httpx.Response(
+                    303, headers={"location": "https://172.20.28.1:1003/keepalive?0a0b0c"}
+                )
+            return httpx.Response(
+                200, text=FORTIGATE.replace("<body>", "<body>Authentication failed")
+            )
+        if request.url.path == "/keepalive":
+            return httpx.Response(200, text=FORTIGATE_KEEPALIVE)
+        asked = request.url.query.decode()
+        if request.url.path == "/fgtauth" and asked == self.magic:
+            return httpx.Response(200, text=FORTIGATE.replace("53ed86e9beef6628", asked))
+        # A stale or missing code: FortiGate shows no login form for it.
+        return httpx.Response(200, text="<html><body>Session expired.</body></html>")

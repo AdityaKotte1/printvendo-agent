@@ -33,6 +33,7 @@ def paths(tmp_path):
         record=tmp_path / "last-portal.txt",
         unit=tmp_path / "printvendo-portal.service",
         old_unit=tmp_path / "portal-keeper.service",
+        command=tmp_path / "bin" / "printvendo-portal",
     )
 
 
@@ -69,6 +70,16 @@ def test_flags_and_a_piped_password_set_it_up_without_questions(tmp_path):
     unit = paths(tmp_path).unit.read_text()
     assert "ExecStart=" in unit and unit.split("ExecStart=")[1].split("\n")[0].endswith(" run")
     assert "s3cret!" not in said
+
+
+def test_setup_puts_the_command_on_the_path(tmp_path):
+    # The venv's bin is not on PATH, so the "check it with printvendo-portal
+    # status" setup ends with was "command not found" on the first real kiosk.
+    run_setup(tmp_path, args(url=PFSENSE_URL, username="roll42", password_stdin=True), stdin="pw\n")
+    wrapper = paths(tmp_path).command.read_text()
+    exe = cli.Path(cli.sys.executable).with_name("printvendo-portal")
+    assert wrapper.startswith("#!/bin/sh\n")
+    assert f'exec "{exe}" "$@"' in wrapper
 
 
 def test_the_operator_picks_from_what_was_found(tmp_path):

@@ -9,6 +9,7 @@ the password: `redact` runs over everything written.
 
 import json
 import os
+import re
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
@@ -78,6 +79,23 @@ def describe_forms(page: str) -> list[str]:
     return lines or ["(no forms on the page)"]
 
 
+_INPUT = re.compile(r"<input\b[^>]*>", re.I)
+_VALUE = re.compile(r"""\bvalue\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)""", re.I)
+
+
+def _masked(page: str) -> str:
+    """The page with the value of any password-named input blanked, as above."""
+
+    def mask(tag: re.Match[str]) -> str:
+        text = tag.group(0)
+        name = re.search(r"""\bname\s*=\s*["']?([^"'\s>]+)""", text, re.I)
+        if name and "pass" in name.group(1).lower():
+            return _VALUE.sub('value="***"', text)
+        return text
+
+    return _INPUT.sub(mask, page)
+
+
 def write_record(
     path: Path,
     *,
@@ -99,5 +117,9 @@ def write_record(
         lines += ["", f"result:  {attempt.kind} - {attempt.detail}"]
         if attempt.answer:
             lines += ["answer (first 2 KB):", attempt.answer]
+    if page:
+        # The page itself: one with no form (a script redirect, a notice)
+        # otherwise leaves this file saying nothing at all.
+        lines += ["", "page (first 2 KB):", _masked(page)[:2048]]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(redact("\n".join(lines) + "\n", secret), encoding="utf-8")
