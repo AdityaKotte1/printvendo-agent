@@ -34,10 +34,15 @@ fi
 
 echo "==> Fetching"
 # In this script's own directory, so it cannot update one clone while the venv
-# was installed from another.
-git -C "$HERE" pull --ff-only
+# was installed from another. As the clone's owner: under sudo we are root, the
+# clone is usually the desktop user's, and git refuses a repository somebody
+# else owns ("detected dubious ownership") -- which stopped this script cold on
+# the first Ubuntu kiosk, before it installed anything.
+OWNER="$(stat -c %U "$HERE")"
+git_here() { sudo -u "$OWNER" git -C "$HERE" "$@"; }
+git_here pull --ff-only
 
-echo "==> Installing $(git -C "$HERE" log --oneline -1)"
+echo "==> Installing $(git_here log --oneline -1)"
 "$VENV/bin/pip" install --quiet --upgrade "$HERE"
 
 echo "==> Restarting"

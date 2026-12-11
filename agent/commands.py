@@ -62,6 +62,7 @@ NOT_A_SERVICE = (
 # What the installers create. Changing either here without changing the
 # installer would give an operator a button that silently restarts nothing.
 LINUX_AGENT_UNIT = "printvendo-agent"
+PORTAL_UNIT = "printvendo-portal"
 WINDOWS_AGENT_TASK = "PrintvendoAgent"
 
 
@@ -234,9 +235,13 @@ def update_agent() -> str:
         " ".join(shlex.quote(part) for part in installer) + f" >> {log_file} 2>&1"
         for installer in installers
     )
+    # The portal keeper runs from the same venv and would keep the old code in
+    # memory. `try-restart` does nothing on a kiosk without one. It goes first:
+    # restarting the agent ends this script with the rest of the agent's unit.
     _detach([
         "sh", "-c",
-        f"{steps}; systemctl restart {LINUX_AGENT_UNIT} >> {log_file} 2>&1",
+        f"{steps}; systemctl try-restart {PORTAL_UNIT} >> {log_file} 2>&1; "
+        f"systemctl restart {LINUX_AGENT_UNIT} >> {log_file} 2>&1",
     ])
     return f"updating from {UPDATE_SOURCE}, then restarting"
 

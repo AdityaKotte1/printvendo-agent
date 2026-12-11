@@ -387,6 +387,26 @@ def test_updating_restarts_afterwards(monkeypatch):
     assert "systemctl restart" in " ".join(sent[0])
 
 
+def test_updating_restarts_the_portal_keeper_too_and_before_the_agent(monkeypatch):
+    """The keeper runs from the same venv, so it was left holding the old code:
+    a console update on 2026-12-11 installed the portal fix and the keeper went
+    on running without it. It is restarted first, because restarting the agent
+    ends this very script along with the agent's other processes."""
+    from agent import commands as mod
+
+    sent = []
+    monkeypatch.setattr(mod, "_detach", lambda cmd: sent.append(cmd))
+    monkeypatch.setattr(mod, "IS_WINDOWS", False)
+
+    mod.update_agent()
+
+    script = " ".join(sent[0])
+    assert "systemctl try-restart printvendo-portal" in script
+    assert script.index("printvendo-portal") < script.index(
+        f"systemctl restart {mod.LINUX_AGENT_UNIT}"
+    )
+
+
 def test_updating_is_refused_on_a_machine_nothing_supervises(monkeypatch):
     """It installs and then restarts. With no service manager the restart
     leaves nothing running, and the shop is off until somebody drives to it."""
